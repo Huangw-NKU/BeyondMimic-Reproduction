@@ -216,16 +216,32 @@ def build_vae_arrays_from_teacher_rollout(
     return arrays, metadata
 
 
-def _validate_training_arrays(arrays: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _validate_training_arrays(
+    arrays: dict[str, np.ndarray],
+    *,
+    expected_dims: dict[str, int] | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Structurally validate VAE training arrays.
+
+    Absolute per-array dimensions are robot-specific (G1=67/96/29, R8=55/75/23,
+    ...). Rather than hardcode one robot, this only enforces sample-count
+    consistency and finiteness; the true dimension contract is checked against
+    the model config in ``PaperConditionalActionVAE.{encode,decode}``. Pass
+    ``expected_dims`` (e.g. from ``PaperVAEConfig``) to additionally assert
+    exact last dims when the caller knows them.
+    """
     enc = np.asarray(arrays["encoder_reference_input"], dtype=np.float32)
     pro = np.asarray(arrays["decoder_proprio_input"], dtype=np.float32)
     act = np.asarray(arrays["teacher_action"], dtype=np.float32)
-    if enc.shape[-1] != ENCODER_REFERENCE_DIM:
-        raise ValueError(f"encoder_reference_input last dim must be {ENCODER_REFERENCE_DIM}, got {enc.shape}")
-    if pro.shape[-1] != DECODER_PROPRIO_DIM:
-        raise ValueError(f"decoder_proprio_input last dim must be {DECODER_PROPRIO_DIM}, got {pro.shape}")
-    if act.shape[-1] != 29:
-        raise ValueError(f"teacher_action last dim must be 29, got {act.shape}")
+    if expected_dims:
+        checks = [
+            ("encoder_reference_input", enc, expected_dims.get("encoder_reference_input")),
+            ("decoder_proprio_input", pro, expected_dims.get("decoder_proprio_input")),
+            ("teacher_action", act, expected_dims.get("teacher_action")),
+        ]
+        for name, value, expected in checks:
+            if expected is not None and value.shape[-1] != expected:
+                raise ValueError(f"{name} last dim must be {expected}, got {value.shape}")
     if enc.shape[:-1] != pro.shape[:-1] or enc.shape[:-1] != act.shape[:-1]:
         raise ValueError(f"VAE training arrays leading shapes mismatch: {enc.shape}, {pro.shape}, {act.shape}")
     for name, value in [("encoder_reference_input", enc), ("decoder_proprio_input", pro), ("teacher_action", act)]:
@@ -431,7 +447,13 @@ def train_vae_runtime(
             optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
         start_epoch = int(checkpoint.get("epoch", 0))
         global_step = int(checkpoint.get("global_step", 0))
-        best_validation_loss = float(checkpoint.get("best_validation_loss", math.inf))
+        # Deliberately do NOT inherit best_validation_loss from the resumed
+        # checkpoint. Resume here means a DAgger continuation: we load a prior
+        # VAE (e.g. D0 best.pt) but train into a *new* output dir on a harder,
+        # student-drift data distribution whose losses never beat the prior
+        # distribution's best. Inheriting it would suppress every best.pt write
+        # in the new dir. best.pt must track the minimum of *this* run, so we
+        # keep best_validation_loss at math.inf (set above).
     writer = _maybe_writer(output / "tensorboard")
     history: list[dict[str, float | int]] = []
     started = time.time()
