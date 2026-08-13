@@ -44,8 +44,10 @@ def validate_vae_rollout(payload: dict[str, np.ndarray]) -> dict[str, np.ndarray
         raise ValueError(f"actual_state/latent [E,T] mismatch: {state.shape}, {latent.shape}")
     for key in ["clean_action", "executed_action"]:
         arr = np.asarray(payload[key], dtype=np.float32)
-        if arr.shape[:2] != state.shape[:2] or arr.shape[-1] != 29:
-            raise ValueError(f"{key} must be [E,T,29], got {arr.shape}")
+        # action_dim is robot-specific (G1=29, R8=23, ...); only enforce the
+        # [E,T] alignment and a positive trailing dim, not a fixed value.
+        if arr.ndim != 3 or arr.shape[:2] != state.shape[:2] or arr.shape[-1] < 1:
+            raise ValueError(f"{key} must be [E,T,action_dim] aligned with actual_state, got {arr.shape}")
         if not np.all(np.isfinite(arr)):
             raise ValueError(f"{key} contains NaN or Inf")
     if not np.all(np.isfinite(state)) or not np.all(np.isfinite(latent)):

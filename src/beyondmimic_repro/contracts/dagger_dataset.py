@@ -94,26 +94,32 @@ def validate_dagger_dataset(
         raise ValueError(f"DAgger dataset missing required arrays: {missing}")
     first = np.asarray(payload["encoder_reference_input"])
     if first.ndim != 2:
-        raise ValueError(f"encoder_reference_input must be [N,67], got {first.shape}")
+        raise ValueError(f"encoder_reference_input must be [N,encoder_dim], got {first.shape}")
     sample_count = first.shape[0]
     checked: dict[str, np.ndarray] = {}
+    # Latent/action dims are robot-specific (G1: latent 32 / action 29; R8: 32 / 23).
+    # Infer them from the data and only enforce that same-kind arrays agree, rather
+    # than hardcoding one robot. encoder/proprio dims are free (checked 2D below).
+    latent_dim = int(np.asarray(payload["student_latent"]).shape[-1])
+    action_dim = int(np.asarray(payload["student_action"]).shape[-1])
     expected_dims = {
-        "encoder_reference_input": 67,
-        "decoder_proprio_input": 96,
-        "student_mu": 32,
-        "student_logvar": 32,
-        "student_latent": 32,
-        "student_action": 29,
-        "teacher_action": 29,
-        "joint_position": 29,
-        "joint_velocity": 29,
-        "previous_action": 29,
+        "student_mu": latent_dim,
+        "student_logvar": latent_dim,
+        "student_latent": latent_dim,
+        "student_action": action_dim,
+        "teacher_action": action_dim,
+        "joint_position": action_dim,
+        "joint_velocity": action_dim,
+        "previous_action": action_dim,
     }
+    two_d_keys = set(expected_dims) | {"encoder_reference_input", "decoder_proprio_input"}
     for key in DAGGER_REQUIRED_ARRAYS:
         arr = np.asarray(payload[key])
         if arr.shape[0] != sample_count:
             raise ValueError(f"{key} sample count {arr.shape[0]} != {sample_count}")
-        if key in expected_dims and (arr.ndim != 2 or arr.shape[-1] != expected_dims[key]):
+        if key in two_d_keys and arr.ndim != 2:
+            raise ValueError(f"{key} must be 2D [N,dim], got {arr.shape}")
+        if key in expected_dims and arr.shape[-1] != expected_dims[key]:
             raise ValueError(f"{key} must be [N,{expected_dims[key]}], got {arr.shape}")
         if np.issubdtype(arr.dtype, np.number) and not np.all(np.isfinite(arr)):
             raise ValueError(f"{key} contains NaN or Inf")
